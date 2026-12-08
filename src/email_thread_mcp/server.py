@@ -14,6 +14,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from .assemble import assemble_output as _assemble_output
 from .language import check_language as _check_language
@@ -23,6 +24,10 @@ from .thread import parse_email_thread as _parse_email_thread
 from .validate import validate_output as _validate_output
 
 mcp = MCPServer("email-thread-mcp", version=version("email-thread-mcp"))
+
+# Every tool is a pure function of its arguments: no writes, no network. idempotentHint is left out: the
+# spec reads it only when readOnlyHint is false.
+_PURE = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 
 def _coerce(value: Any, name: str = "argument") -> Any:
@@ -60,7 +65,7 @@ def _require_rendered(value: Any, name: str) -> None:
         )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def validate_request(
     request: dict[str, Any] | str,
     schema: dict[str, Any] | str | None = None,
@@ -92,7 +97,7 @@ def validate_request(
         raise ToolError(str(e)) from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def parse_email_thread(
     body: str, ar_mailboxes: list[str] | str | None = None, participants: bool = False
 ) -> dict[str, Any]:
@@ -121,7 +126,7 @@ def parse_email_thread(
     return _parse_email_thread(body, mailboxes or [], participants=participants)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def validate_output(
     output: dict[str, Any] | str,
     categories: list[Any] | str,
@@ -152,7 +157,7 @@ def validate_output(
         raise ToolError(str(e)) from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def assemble_output(
     envelope: dict[str, Any] | str,
     schema: dict[str, Any] | str | None = None,
@@ -200,7 +205,7 @@ def assemble_output(
         raise ToolError(str(e)) from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def check_language(texts: list[Any] | str, expected: str) -> dict[str, Any]:
     """Check that free texts are written in the requested language, so a pipeline can retry the step
     that wrote them. Every text gets a verdict: ok, drift (confidently another language) or undecided
@@ -226,7 +231,7 @@ def check_language(texts: list[Any] | str, expected: str) -> dict[str, Any]:
     return _check_language(_coerce(texts, "texts") or [], expected)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def detect_language(text: str, fallback: str | None = None) -> dict[str, Any]:
     """Name the language of one text, typically parse_email_thread's latest_message.text, so the draft
     can be written in the language the customer wrote in. Returns {schema_version, language: ISO 639-1
