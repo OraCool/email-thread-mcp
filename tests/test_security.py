@@ -178,7 +178,7 @@ def test_a_style_sheet_built_to_be_slow_stays_fast() -> None:
 
 
 def test_invisible_characters_are_removed() -> None:
-    body = "Pay​ now ‮evil‬ done.­\nBest,\nPeter Novak"
+    body = "Pay\u200b now \u202eevil\u202c done.\u00ad\nBest,\nPeter Novak"
     result = parse_email_thread(body)
     assert result["latest_message"]["text"] == "Pay now evil done."
     assert any(w.startswith("invisible characters removed: 4") for w in result["parse_info"]["warnings"])

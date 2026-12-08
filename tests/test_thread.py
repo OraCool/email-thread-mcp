@@ -2,7 +2,6 @@ import pytest
 
 from email_thread_mcp.thread import parse_email_thread, parse_sent
 
-
 # ---- formats not present in the test data -------------------------------------------------- #
 
 OUTLOOK_DESKTOP_PLAIN = """Hello Ms. Keller,
