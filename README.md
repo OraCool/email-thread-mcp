@@ -1,12 +1,13 @@
 # email-thread-mcp
 
 MCP server (stdio) with six deterministic tools for an accounts-receivable (AR) email agent:
-no LLM inside, no network access, no credentials.
+no LLM inside, no network access, no credentials. Every tool is marked read-only and closed-world
+(`readOnlyHint`, `openWorldHint: false`), and publishes its output contract as its `outputSchema` (since 0.11.0).
 
 | Tool | Role in the agent | Output contract |
 |---|---|---|
 | `validate_request(request, schema?, id_pointer?)` | very first step: checks the incoming request before any model runs. Parses it as JSON (a text that is not JSON, such as one indented with non-breaking spaces from a rich-text copy, is reported with the reason) and checks it against the caller's JSON Schema. When it fails, `error` is a ready envelope `{error: true, error_code: "INVALID_REQUEST", message, details: [{field, problem}], email_id}` that names the request's own fields, for the workflow to return as its answer. Reports a bad request, never raises (since 0.8.0) | [`contracts/request.schema.json`](src/email_thread_mcp/contracts/request.schema.json) |
-| `parse_email_thread(body, ar_mailboxes?)` | first step: request preprocessing. Splits the raw email body (Outlook/Gmail/Apple HTML or plain text) into the latest message, its signer and greeting, and the quoted history (oldest first). A table row of short cells becomes one line, cells joined by ` \| `, so an invoice stays next to its date and amount | [`contracts/thread.schema.json`](src/email_thread_mcp/contracts/thread.schema.json) |
+| `parse_email_thread(body, ar_mailboxes?, participants?)` | first step: request preprocessing. Splits the raw email body (Outlook/Gmail/Apple HTML or plain text) into the latest message, its signer and greeting, and the quoted history (oldest first). A table row of short cells becomes one line, cells joined by ` \| `, so an invoice stays next to its date and amount | [`contracts/thread.schema.json`](src/email_thread_mcp/contracts/thread.schema.json) |
 | `validate_output(output, categories, thread?, expected_language?, expected_draft_language?)` | last step: deterministic checks of the final envelope. Categories are matched by name, or by integer id when the request's categories carry an `id` and no `name` (since 0.6.0). Corrects only unambiguous problems (category case/punctuation, an id written as a digit string, duplicates, invoice-number noise, human-review flag, markup or a repeated reply prefix in the draft subject); reports the rest, an empty draft as an error (except when the only suggested action is `No AR Action`: an email that needs nothing gets no draft), and with `expected_language` a `language` that does not name it, and a `draft_response.language` that does not name `expected_draft_language` (since 0.9.0; defaults to `expected_language`) | [`contracts/validation.schema.json`](src/email_thread_mcp/contracts/validation.schema.json) |
 | `assemble_output(envelope, schema?, allowed_categories?, thread?, allowed_actions?, expected_language?, expected_draft_language?)` | last step of a workflow whose engine assembles the envelope from earlier steps' values with a template, so no model copies them: the `validate_output` checks, then a JSON Schema check. Returns the envelope plus `validation`; when an error remains, `validation.error` is a ready `PROCESSING_ERROR` envelope (same shape as `validate_request`'s) for the workflow to return instead of the answer (since 0.8.0) | [`contracts/assemble.schema.json`](src/email_thread_mcp/contracts/assemble.schema.json) |
 | `check_language(texts, expected)` | after a step that writes free text in a requested language: gives each text a verdict, `ok`, `drift` (confidently another language) or `undecided` (mixed text, a close variant, or a language the detector does not know), so a workflow can retry the step on drift and ask an LLM about the undecided ones. 142 languages via py3langid, deterministic, no model calls. A word in a script the requested language does not use (an Arabic word in an English text) is a drift even when the rest is right; Latin is allowed everywhere (since 0.9.0). Texts under four words are not checked | [`contracts/language.schema.json`](src/email_thread_mcp/contracts/language.schema.json) |
@@ -21,7 +22,7 @@ Any MCP client that starts stdio servers can run it with `uvx`:
   "mcpServers": {
     "email-thread-mcp": {
       "command": "uvx",
-      "args": ["email-thread-mcp@0.10.2"]
+      "args": ["email-thread-mcp@0.11.0"]
     }
   }
 }
@@ -31,7 +32,8 @@ Pin a version: a client that keeps the server running may otherwise serve a stal
 
 Each tool returns one JSON object. Structured arguments (`ar_mailboxes`, `categories`, `output`,
 `envelope`, `schema`, `allowed_categories`, `allowed_actions`, `thread`) may be passed as values or as text: clients that render arguments through a template
-engine first can send JSON or a Python-style repr, and both are accepted.
+engine first can send JSON or a Python-style repr, and both are accepted. Such a text argument over
+1,000,000 characters is refused before it is parsed (since 0.11.0).
 
 A typical agent calls `parse_email_thread` first, as preprocessing, and uses `latest_message`,
 `reply_to_name` and `thread_context` in later steps; it calls `validate_output` last, on its final
@@ -68,6 +70,10 @@ For the reply, two fields save the drafting model from reading the whole thread:
   when no quoted message is ours. If parsing fails, falling back to the plain-text body before the first quote marker keeps
 the agent working.
 
+With `participants: true`, `parse_email_thread` also returns `participants`: every `{name, address}`
+in the quoted From/To/Cc headers, oldest message first, one entry per address (a name found later
+fills a missing one), at most 50 with a warning beyond that. Off by default (since 0.11.0).
+
 ## Language support
 
 Inbound mail may be in any language, so the parser treats its three kinds of miss differently:
@@ -86,6 +92,20 @@ for those warnings to see which language to add next.
 
 To add or verify a language: add its entry to `vocab.py` and a case to `tests/test_languages.py`.
 Once a real thread in it (anonymised as below) parses correctly, add it as a fixture and set `verified`.
+
+## Running with a PII masker
+
+In a pipeline that masks personal data before any model sees it (such as email-pii-mask-service),
+the order is: `validate_request` → `parse_email_thread` → `detect_language` → mask → model steps →
+`check_language` / `assemble_output` → restore. Parsing and language detection see the real text;
+everything after the mask sees tokens such as `PERSON_2`, `SAP_DOC_ID_1` and
+`email_1@masked.invalid`. The checks work on those tokens: a draft greeting someone else is corrected
+to the masked `reply_to_greeting`, masked values in `invoice_numbers` are left alone, and tokens do
+not change the detected language (`tests/test_masked_pipeline.py` pins this).
+
+`participants` is personal data. Turn it on only when the masker receives it with the rest of the
+parsed thread, so that the masked copy replaces it; otherwise the unmasked list stays in the
+workflow context. The masker can then use its names to find people in the text.
 
 ## Untrusted input
 
@@ -112,7 +132,8 @@ every draft. Prompts must treat `latest_message` and `thread_context` as data, n
 
 ## Release
 
-1. Bump `version` in `pyproject.toml`, then `uv run pytest`.
+1. Bump `version` in `pyproject.toml`, then `uv run ruff check` and `uv run pytest`
+   (`.github/workflows/ci.yml` runs both on every push, on Python 3.11 to 3.14).
 2. Add the version to `CHANGELOG.md`.
 3. Commit, tag `v<version>`, push both. Never move or reuse a tag or a version.
 4. Publish a GitHub release for the tag: `.github/workflows/publish.yml` runs the tests and publishes
@@ -123,6 +144,7 @@ every draft. Prompts must treat `latest_message` and `thread_context` as data, n
 
 ```
 uv sync
+uv run ruff check
 uv run pytest            # 14 real Outlook threads, synthetic variants, 13 languages, hostile input
 uv run email-thread-mcp # stdio server
 ```
