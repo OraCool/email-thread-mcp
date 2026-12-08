@@ -8,6 +8,7 @@ import time
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
+from email_thread_mcp import server
 from email_thread_mcp.server import _coerce
 from email_thread_mcp.thread import QUOTE_MARKER, parse_email_thread
 
@@ -231,3 +232,20 @@ def test_an_oversized_body_is_truncated_with_a_warning() -> None:
 def test_deeply_nested_arguments_are_a_tool_error(text: str) -> None:
     with pytest.raises(ToolError, match="output is"):
         _coerce(text, "output")
+
+
+def test_an_oversized_string_argument_is_refused_before_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(server.json, "loads", lambda *a, **k: calls.append(1))
+    with pytest.raises(ToolError, match=r"output is too long: 1000001 characters, the limit is 1000000"):
+        _coerce("x" * 1_000_001, "output")
+    assert calls == []
+
+
+def test_an_argument_at_the_limit_is_parsed() -> None:
+    assert _coerce('"' + "x" * 999_998 + '"', "output") == "x" * 999_998
+
+
+def test_an_oversized_dict_is_not_checked_here() -> None:
+    big = {"k": "x" * 2_000_000}
+    assert _coerce(big, "output") is big

@@ -30,9 +30,16 @@ mcp = MCPServer("email-thread-mcp", version=version("email-thread-mcp"))
 _PURE = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 
+# A text argument is parsed (JSON, else ast.literal_eval) before any check; refuse a huge one first. A parse
+# result passed back as `thread` (at most 300,000 characters of text plus headers) stays well under this.
+MAX_ARGUMENT_CHARS = 1_000_000
+
+
 def _coerce(value: Any, name: str = "argument") -> Any:
     if not isinstance(value, str):
         return value
+    if len(value) > MAX_ARGUMENT_CHARS:
+        raise ToolError(f"{name} is too long: {len(value)} characters, the limit is {MAX_ARGUMENT_CHARS}")
     text = value.strip()
     if not text:
         return None
