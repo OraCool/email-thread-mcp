@@ -10,7 +10,7 @@ from jsonschema import Draft202012Validator
 from email_thread_mcp.server import parse_email_thread as parse_email_thread_tool
 from email_thread_mcp.thread import parse_email_thread
 
-THREAD_CONTRACT = json.loads((Path(__file__).parents[1] / "contracts" / "thread.schema.json").read_text())
+THREAD_CONTRACT = json.loads((Path(__file__).parents[1] / "src" / "email_thread_mcp" / "contracts" / "thread.schema.json").read_text())
 SENT = "Sent: Monday, October 5, 2026 9:15 AM"
 
 OUTLOOK_DESKTOP_PLAIN = f"""Hello Ms. Keller,

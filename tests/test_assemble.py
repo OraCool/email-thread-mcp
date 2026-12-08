@@ -170,6 +170,6 @@ def test_the_result_matches_its_contract() -> None:
 
     from jsonschema import Draft202012Validator
 
-    contract = json.loads((Path(__file__).parents[1] / "contracts" / "assemble.schema.json").read_text())
+    contract = json.loads((Path(__file__).parents[1] / "src" / "email_thread_mcp" / "contracts" / "assemble.schema.json").read_text())
     for env in (_envelope(), _envelope(priority="URGENT")):
         Draft202012Validator(contract).validate(assemble_output(env, SCHEMA, CATEGORIES))

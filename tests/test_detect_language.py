@@ -12,7 +12,7 @@ from email_thread_mcp.language import check_language, detect_language
 from email_thread_mcp.server import detect_language as detect_language_tool
 from email_thread_mcp.validate import validate_output
 
-CONTRACTS = Path(__file__).parent.parent / "contracts"
+CONTRACTS = Path(__file__).parent.parent / "src" / "email_thread_mcp" / "contracts"
 DETECT_SCHEMA = json.loads((CONTRACTS / "detect_language.schema.json").read_text())
 CHECK_SCHEMA = json.loads((CONTRACTS / "language.schema.json").read_text())
 

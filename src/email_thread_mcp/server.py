@@ -10,6 +10,7 @@ import ast
 import json
 import re
 from importlib.metadata import version
+from importlib.resources import files
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -257,6 +258,35 @@ def detect_language(text: str, fallback: str | None = None) -> dict[str, Any]:
     _require_rendered(text, "text")
     _require_rendered(fallback, "fallback")
     return _detect_language(text if isinstance(text, str) else "", fallback)
+
+
+# The contract each tool's result follows, published as its outputSchema in tools/list.
+TOOL_CONTRACTS = {
+    "validate_request": "request.schema.json",
+    "parse_email_thread": "thread.schema.json",
+    "validate_output": "validation.schema.json",
+    "assemble_output": "assemble.schema.json",
+    "check_language": "language.schema.json",
+    "detect_language": "detect_language.schema.json",
+}
+
+
+def _publish_contracts() -> None:
+    """Replace each tool's generic outputSchema ({"type": "object"}, from the dict return type) with its
+    contract. The server still validates results only against the dict return type, but MCP clients
+    (the Python SDK's among them) validate structuredContent against this schema, so a result that drifts
+    from its contract fails on the client: tests/test_tool_metadata.py calls every tool to catch it. Uses the private
+    `_tool_manager` of mcp 2.3 (FuncMetadata.output_schema is read live on every tools/list); the same
+    test fails if a later SDK moves it."""
+    contracts = files("email_thread_mcp") / "contracts"
+    for name, filename in TOOL_CONTRACTS.items():
+        tool = mcp._tool_manager.get_tool(name)
+        if tool is None:
+            raise RuntimeError(f"no tool {name!r} to publish {filename} for")
+        tool.fn_metadata.output_schema = json.loads((contracts / filename).read_text(encoding="utf-8"))
+
+
+_publish_contracts()
 
 
 def main() -> None:
