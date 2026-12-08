@@ -13,8 +13,13 @@ For a pipeline that masks personal data between parsing and the model steps.
 - Every tool publishes its contract as its `outputSchema` instead of a generic object. MCP clients
   that validate structured results now check them against the contract. The contracts moved into the
   package: `src/email_thread_mcp/contracts/` (they ship in the wheel and sdist).
-- A text argument (JSON or Python-literal) over 1,000,000 characters is refused with an error
-  before it is parsed.
+- A text argument in Python-literal form (a repr, parsed with `ast.literal_eval`) over 1,000,000
+  characters is refused with an error before it is parsed. JSON text is parsed by the MCP SDK
+  before the tool runs, linearly, like a JSON value.
+- `parse_email_thread` participants also come from headers that give names without addresses
+  (Outlook's HTML quote header: `Holm, Jan; Berg, Lena` gives Jan Holm and Lena Berg).
+- The contracts moved, so links to `contracts/*.schema.json` on GitHub now need
+  `src/email_thread_mcp/contracts/`.
 - Tests on PII-masked text: greeting correction, invoice numbers and language detection work on
   tokens such as `PERSON_2` and `email_1@masked.invalid`.
 - CI: ruff and pytest on Python 3.11 to 3.14 on every push and pull request.

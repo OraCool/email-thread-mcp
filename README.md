@@ -32,8 +32,8 @@ Pin a version: a client that keeps the server running may otherwise serve a stal
 
 Each tool returns one JSON object. Structured arguments (`ar_mailboxes`, `categories`, `output`,
 `envelope`, `schema`, `allowed_categories`, `allowed_actions`, `thread`) may be passed as values or as text: clients that render arguments through a template
-engine first can send JSON or a Python-style repr, and both are accepted. Such a text argument over
-1,000,000 characters is refused before it is parsed (since 0.11.0).
+engine first can send JSON or a Python-style repr, and both are accepted. A repr over 1,000,000
+characters is refused before it is parsed (since 0.11.0); JSON text is parsed by the MCP SDK first.
 
 A typical agent calls `parse_email_thread` first, as preprocessing, and uses `latest_message`,
 `reply_to_name` and `thread_context` in later steps; it calls `validate_output` last, on its final
@@ -72,7 +72,9 @@ the agent working.
 
 With `participants: true`, `parse_email_thread` also returns `participants`: every `{name, address}`
 in the quoted From/To/Cc headers, oldest message first, one entry per address (a name found later
-fills a missing one), at most 50 with a warning beyond that. Off by default (since 0.11.0).
+fills a missing one), at most 50 with a warning beyond that. A header that gives names without
+addresses, as Outlook's HTML quote header does (`Holm, Jan; Berg, Lena`), gives entries with
+`address: null`. Off by default (since 0.11.0).
 
 ## Language support
 

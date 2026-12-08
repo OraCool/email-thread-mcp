@@ -90,3 +90,28 @@ def test_participants_match_the_contract() -> None:
 def test_the_tool_passes_the_flag() -> None:
     r = parse_email_thread_tool(OUTLOOK_DESKTOP_PLAIN, '["ar@example.com"]', participants=True)
     assert r["participants"]
+
+
+OUTLOOK_NAMES_ONLY = ("<html><body><div>Thanks, we will pay.</div><div>Best regards</div><div>Jan Holm</div><hr>"
+                      "<div><b>From:</b> Keller, Anna<br><b>Sent:</b> Monday, October 5, 2026 9:15 AM<br>"
+                      "<b>To:</b> Holm, Jan; Berg, Lena<br><b>Cc:</b> AR Team<br><b>Subject:</b> Invoice</div>"
+                      "<div>Dear Mr Holm,</div><div>invoice 9000002 is overdue.</div><div>Anna Keller</div></body></html>")
+
+
+def test_a_header_of_names_without_addresses_lists_the_names() -> None:
+    ps = parse_email_thread(OUTLOOK_NAMES_ONLY, participants=True)["participants"]
+    assert ps == [{"name": "Anna Keller", "address": None}, {"name": "Jan Holm", "address": None},
+                  {"name": "Lena Berg", "address": None}, {"name": "AR Team", "address": None}]
+
+
+def test_a_header_value_that_is_not_a_name_is_not_listed() -> None:
+    body = f"ok\n\nFrom: a@c.example\n{SENT}\nTo: undisclosed-recipients:;\nSubject: s\n\nhi"
+    assert [p["address"] for p in parse_email_thread(body, participants=True)["participants"]] == ["a@c.example"]
+
+
+def test_a_long_comma_separated_address_list_is_not_dropped() -> None:
+    to = ", ".join(f"user{i}@c.example" for i in range(18))
+    assert len(to) > 300
+    body = f"ok\n\nFrom: a@c.example\n{SENT}\nTo: {to}\nSubject: s\n\nhi"
+    ps = parse_email_thread(body, participants=True)["participants"]
+    assert [p["address"] for p in ps] == ["a@c.example"] + [f"user{i}@c.example" for i in range(18)]

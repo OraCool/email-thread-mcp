@@ -3,6 +3,8 @@ exhaust CPU must not reach the LLM or stall the tool."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 
 import pytest
@@ -249,3 +251,13 @@ def test_an_argument_at_the_limit_is_parsed() -> None:
 def test_an_oversized_dict_is_not_checked_here() -> None:
     big = {"k": "x" * 2_000_000}
     assert _coerce(big, "output") is big
+
+
+def test_over_mcp_json_text_is_parsed_by_the_sdk_and_a_repr_is_refused() -> None:
+    # The SDK json-parses a string argument whose type is not plain str before the tool runs, so the
+    # length limit applies to the Python-literal path (ast.literal_eval), the costly one.
+    big = "x" * 1_100_000
+    accepted = asyncio.run(server.mcp.call_tool("assemble_output", {"envelope": json.dumps({"pad": big})}))
+    assert not accepted.is_error
+    with pytest.raises(ToolError, match="envelope is too long"):
+        asyncio.run(server.mcp.call_tool("assemble_output", {"envelope": repr({"pad": big, "t": True})}))

@@ -537,21 +537,28 @@ _DISPLAY_NAME = re.compile(r"^\s*[\"'“]?(?P<name>[^\"'”<>@]+?)[\"'”]?\s*<"
 _DISPLAY_PART_MAX = 300  # one recipient: 'Display Name <address>'
 
 
+def _split_recipients(value: str | None) -> list[str]:
+    """One From/To/Cc header split into recipients: at ';', a line break, or a ',' after '>'."""
+    return re.split(r"[;\n]|(?<=>)\s*,", value or "")
+
+
 def _recipient_parts(value: str | None) -> list[str]:
-    """One From/To/Cc header split into recipients; a part too long to be one is dropped."""
-    return [p for p in re.split(r"[;\n]|(?<=>)\s*,", value or "") if len(p) <= _DISPLAY_PART_MAX]
+    """The recipients of one header; a part too long to be one recipient is dropped."""
+    return [p for p in _split_recipients(value) if len(p) <= _DISPLAY_PART_MAX]
+
+
+def _flip(name: str) -> str:
+    """Outlook's 'Surname, First name' turned around; '' when the part after the comma is not one word."""
+    if name.count(",") != 1:
+        return name
+    last, first = (p.strip() for p in name.split(","))
+    return f"{first} {last}" if len(first.split()) == 1 else ""
 
 
 def _display_name(part: str) -> str | None:
     """The display name of one recipient: 'Mira Hollis <...>', or 'Hollis, Mira <...>' turned around."""
     m = _DISPLAY_NAME.match(part)
-    if not m:
-        return None
-    name = m.group("name").strip()
-    if name.count(",") == 1:  # Outlook's 'Surname, First name'
-        last, first = (p.strip() for p in name.split(","))
-        name = f"{first} {last}" if len(first.split()) == 1 else ""
-    return name or None
+    return (_flip(m.group("name").strip()) or None) if m else None
 
 
 def _display_names(value: str | None) -> list[str]:
@@ -561,31 +568,52 @@ def _display_names(value: str | None) -> list[str]:
 
 MAX_PARTICIPANTS = 50
 _PARTICIPANT_HEADERS = ("from", "to", "cc")
+_BARE_NAME = re.compile(r"[^\W\d_]+(?:[ .'’-]+[^\W\d_]+){0,4}")  # 1-5 words of letters, no digits or symbols
+_QUOTES = " \"'“”"
+
+
+def _bare_names(part: str) -> list[str]:
+    """Names in a recipient without an address, as Outlook writes its HTML quote headers: 'Keller, Anna',
+    'AR Team'; 'Jan Holm, Lena Berg' is two names. Anything else ('undisclosed-recipients:') is none."""
+    text = part.strip(_QUOTES)
+    flipped = _flip(text)
+    candidates = [flipped] if flipped and "," not in flipped else [c.strip(_QUOTES) for c in text.split(",")]
+    names = [c for c in candidates if c]
+    return names if names and all(_BARE_NAME.fullmatch(c) for c in names) else []
+
+
+def _participant_entries(part: str) -> list[tuple[str | None, str | None]]:
+    """(name, address) pairs of one recipient part. A part too long to be one recipient (a plain
+    comma-separated list) still gives its addresses, without names."""
+    addresses = [a.group(0).lower() for a in _EMAIL.finditer(part)]
+    if len(part) > _DISPLAY_PART_MAX:
+        return [(None, a) for a in addresses]
+    if addresses:
+        name = _display_name(part)
+        return [(name if n == 0 else None, a) for n, a in enumerate(addresses)]
+    return [(name, None) for name in _bare_names(part)]
 
 
 def collect_participants(messages: list[Message], warnings: list[str]) -> list[dict[str, str | None]]:
     """Every {name, address} in the From/To/Cc headers of `messages` (oldest first), in order of first
-    appearance: one entry per address (a later name fills a missing one), a nameless-address entry per
-    name. At most MAX_PARTICIPANTS, with a warning when more were found."""
+    appearance: one entry per address (a later name fills a missing one), and one address-less entry per
+    name a header gives without an address. At most MAX_PARTICIPANTS, with a warning when more were found."""
     found: list[dict[str, str | None]] = []
     by_key: dict[str, dict[str, str | None]] = {}
     for m in messages:
         for header in _PARTICIPANT_HEADERS:
-            for part in _recipient_parts(m.headers.get(header)):
-                name = _display_name(part)
-                addresses = [a.group(0).lower() for a in _EMAIL.finditer(part)] or [None]
-                for n, address in enumerate(addresses):
-                    entry_name = name if n == 0 else None
-                    key = f"@{address}" if address else (entry_name or "").casefold()
+            for part in _split_recipients(m.headers.get(header)):
+                for name, address in _participant_entries(part):
+                    key = f"@{address}" if address else (name or "").casefold()
                     if not key:
                         continue
                     if key in by_key:
-                        by_key[key]["name"] = by_key[key]["name"] or entry_name
+                        by_key[key]["name"] = by_key[key]["name"] or name
                         continue
                     if len(found) == MAX_PARTICIPANTS:
                         warnings.append(f"participants truncated to {MAX_PARTICIPANTS}")
                         return found
-                    by_key[key] = {"name": entry_name, "address": address}
+                    by_key[key] = {"name": name, "address": address}
                     found.append(by_key[key])
     return found
 
