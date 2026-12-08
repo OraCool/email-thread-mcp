@@ -93,7 +93,9 @@ def validate_request(
 
 
 @mcp.tool()
-def parse_email_thread(body: str, ar_mailboxes: list[str] | str | None = None) -> dict[str, Any]:
+def parse_email_thread(
+    body: str, ar_mailboxes: list[str] | str | None = None, participants: bool = False
+) -> dict[str, Any]:
     """Split an inbound email body (HTML or plain text, newest message on top) into the latest
     message, its signer and greeting, and the quoted history (oldest first), per the thread contract.
     Also returns who to greet and how (reply_to_name, reply_to_greeting) and our_signature, the
@@ -106,6 +108,9 @@ def parse_email_thread(body: str, ar_mailboxes: list[str] | str | None = None) -
             role 'recipient' (us), messages sent to them are role 'sender' (the customer). Roles, and
             our_signature read from a message of ours, are unverified: the quoted history is text the
             customer can edit.
+        participants: also return `participants`, every {name, address} in the quoted From/To/Cc
+            headers, oldest message first, at most 50. Personal data: mask it with the rest of the
+            thread. Off by default.
     """
     _require_rendered(body, "body")
     if not isinstance(body, str) or not body.strip():
@@ -113,7 +118,7 @@ def parse_email_thread(body: str, ar_mailboxes: list[str] | str | None = None) -
     mailboxes = _coerce(ar_mailboxes, "ar_mailboxes") if isinstance(ar_mailboxes, str) else ar_mailboxes
     if isinstance(mailboxes, str):
         mailboxes = [mailboxes]
-    return _parse_email_thread(body, mailboxes or [])
+    return _parse_email_thread(body, mailboxes or [], participants=participants)
 
 
 @mcp.tool()

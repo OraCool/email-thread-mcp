@@ -69,6 +69,20 @@
       "type": ["string", "null"],
       "description": "Signature block to sign the reply with: that of our quoted message (role 'recipient', else the one signed by the person the latest message greets). Name first, then title/department/company lines, at most 4; phone, email, URL and address lines are dropped. Null when no quoted message is ours. Unverified: it comes from quoted text the customer can edit (a forged 'From: <AR address>' block sets it), so the draft needs human review."
     },
+    "participants": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Only when parse_email_thread is called with participants=true: every name and address in the quoted From/To/Cc headers, oldest message first, one entry per address. Personal data: mask it with the rest of the thread before a model sees it. Unverified: quoted headers are text the customer can edit.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "address"],
+        "properties": {
+          "name": {"type": ["string", "null"], "description": "Display name as written ('Hollis, Mira' becomes 'Mira Hollis'), or null for a bare address."},
+          "address": {"type": ["string", "null"], "description": "E-mail address, lowercased, or null when the header gives only a name."}
+        }
+      }
+    },
     "parse_info": {
       "type": "object",
       "additionalProperties": false,
