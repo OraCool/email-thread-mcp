@@ -537,20 +537,85 @@ _DISPLAY_NAME = re.compile(r"^\s*[\"'“]?(?P<name>[^\"'”<>@]+?)[\"'”]?\s*<"
 _DISPLAY_PART_MAX = 300  # one recipient: 'Display Name <address>'
 
 
+def _split_recipients(value: str | None) -> list[str]:
+    """One From/To/Cc header split into recipients: at ';', a line break, or a ',' after '>'."""
+    return re.split(r"[;\n]|(?<=>)\s*,", value or "")
+
+
+def _recipient_parts(value: str | None) -> list[str]:
+    """The recipients of one header; a part too long to be one recipient is dropped."""
+    return [p for p in _split_recipients(value) if len(p) <= _DISPLAY_PART_MAX]
+
+
+def _flip(name: str) -> str:
+    """Outlook's 'Surname, First name' turned around; '' when the part after the comma is not one word."""
+    if name.count(",") != 1:
+        return name
+    last, first = (p.strip() for p in name.split(","))
+    return f"{first} {last}" if len(first.split()) == 1 else ""
+
+
+def _display_name(part: str) -> str | None:
+    """The display name of one recipient: 'Mira Hollis <...>', or 'Hollis, Mira <...>' turned around."""
+    m = _DISPLAY_NAME.match(part)
+    return (_flip(m.group("name").strip()) or None) if m else None
+
+
 def _display_names(value: str | None) -> list[str]:
     """Display names of a From/To header: 'Mira Hollis <...>', 'Hollis, Mira <...>'."""
-    names = []
-    for part in re.split(r"[;\n]|(?<=>)\s*,", value or ""):
-        m = _DISPLAY_NAME.match(part) if len(part) <= _DISPLAY_PART_MAX else None
-        if not m:
-            continue
-        name = m.group("name").strip()
-        if name.count(",") == 1:  # Outlook's 'Surname, First name'
-            last, first = (p.strip() for p in name.split(","))
-            name = f"{first} {last}" if len(first.split()) == 1 else ""
-        if name:
-            names.append(name)
-    return names
+    return [name for part in _recipient_parts(value) if (name := _display_name(part))]
+
+
+MAX_PARTICIPANTS = 50
+_PARTICIPANT_HEADERS = ("from", "to", "cc")
+_BARE_NAME = re.compile(r"[^\W\d_]+(?:[ .'’-]+[^\W\d_]+){0,4}")  # 1-5 words of letters, no digits or symbols
+_QUOTES = " \"'“”"
+
+
+def _bare_names(part: str) -> list[str]:
+    """Names in a recipient without an address, as Outlook writes its HTML quote headers: 'Keller, Anna',
+    'AR Team'; 'Jan Holm, Lena Berg' is two names. Anything else ('undisclosed-recipients:') is none."""
+    text = part.strip(_QUOTES)
+    flipped = _flip(text)
+    candidates = [flipped] if flipped and "," not in flipped else [c.strip(_QUOTES) for c in text.split(",")]
+    names = [c for c in candidates if c]
+    return names if names and all(_BARE_NAME.fullmatch(c) for c in names) else []
+
+
+def _participant_entries(part: str) -> list[tuple[str | None, str | None]]:
+    """(name, address) pairs of one recipient part. A part too long to be one recipient (a plain
+    comma-separated list) still gives its addresses, without names."""
+    addresses = [a.group(0).lower() for a in _EMAIL.finditer(part)]
+    if len(part) > _DISPLAY_PART_MAX:
+        return [(None, a) for a in addresses]
+    if addresses:
+        name = _display_name(part)
+        return [(name if n == 0 else None, a) for n, a in enumerate(addresses)]
+    return [(name, None) for name in _bare_names(part)]
+
+
+def collect_participants(messages: list[Message], warnings: list[str]) -> list[dict[str, str | None]]:
+    """Every {name, address} in the From/To/Cc headers of `messages` (oldest first), in order of first
+    appearance: one entry per address (a later name fills a missing one), and one address-less entry per
+    name a header gives without an address. At most MAX_PARTICIPANTS, with a warning when more were found."""
+    found: list[dict[str, str | None]] = []
+    by_key: dict[str, dict[str, str | None]] = {}
+    for m in messages:
+        for header in _PARTICIPANT_HEADERS:
+            for part in _split_recipients(m.headers.get(header)):
+                for name, address in _participant_entries(part):
+                    key = f"@{address}" if address else (name or "").casefold()
+                    if not key:
+                        continue
+                    if key in by_key:
+                        by_key[key]["name"] = by_key[key]["name"] or name
+                        continue
+                    if len(found) == MAX_PARTICIPANTS:
+                        warnings.append(f"participants truncated to {MAX_PARTICIPANTS}")
+                        return found
+                    by_key[key] = {"name": name, "address": address}
+                    found.append(by_key[key])
+    return found
 
 
 def _local_part_tokens(value: str | None) -> set[str]:
@@ -657,11 +722,11 @@ def resolve_our_signature(latest: Message, history_newest_first: list[Message]) 
 # --------------------------------------------------------------------------------------------- #
 
 
-def parse_email_thread(body: str, ar_mailboxes: list[str] | None = None) -> dict[str, Any]:
+def parse_email_thread(body: str, ar_mailboxes: list[str] | None = None, participants: bool = False) -> dict[str, Any]:
     budget = [_DATEPARSER_CALLS, 0]
     token = _date_budget.set(budget)
     try:
-        result = _parse_email_thread(body, ar_mailboxes)
+        result = _parse_email_thread(body, ar_mailboxes, participants)
     finally:
         _date_budget.reset(token)
     if budget[1]:
@@ -669,7 +734,7 @@ def parse_email_thread(body: str, ar_mailboxes: list[str] | None = None) -> dict
     return result
 
 
-def _parse_email_thread(body: str, ar_mailboxes: list[str] | None) -> dict[str, Any]:
+def _parse_email_thread(body: str, ar_mailboxes: list[str] | None, participants: bool = False) -> dict[str, Any]:
     warnings: list[str] = []
     raw = (body or "").replace("\x00", "")  # NUL is the quote marker's delimiter; the body cannot forge one
     if len(raw) > _MAX_RAW_CHARS:
@@ -717,6 +782,7 @@ def _parse_email_thread(body: str, ar_mailboxes: list[str] | None) -> dict[str, 
         warnings.append("latest message has no text besides greeting/signature")
 
     reply_to_name, reply_to_greeting = resolve_reply_to(latest, quoted)
+    extra = {"participants": collect_participants(list(reversed(quoted)), warnings)} if participants else {}
     return {
         "schema_version": SCHEMA_VERSION,
         "latest_message": {
@@ -741,6 +807,7 @@ def _parse_email_thread(body: str, ar_mailboxes: list[str] | None) -> dict[str, 
         "reply_to_name": reply_to_name,
         "reply_to_greeting": reply_to_greeting,
         "our_signature": resolve_our_signature(latest, quoted),
+        **extra,
         "parse_info": {
             "format": detect_format(raw, len(quoted)),
             "quoted_messages": len(quoted),

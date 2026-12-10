@@ -10,10 +10,12 @@ import ast
 import json
 import re
 from importlib.metadata import version
+from importlib.resources import files
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from .assemble import assemble_output as _assemble_output
 from .language import check_language as _check_language
@@ -24,10 +26,21 @@ from .validate import validate_output as _validate_output
 
 mcp = MCPServer("email-thread-mcp", version=version("email-thread-mcp"))
 
+# Every tool is a pure function of its arguments: no writes, no network. idempotentHint is left out: the
+# spec reads it only when readOnlyHint is false.
+_PURE = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+
+
+# A text argument is parsed (JSON, else ast.literal_eval) before any check; refuse a huge one first. A parse
+# result passed back as `thread` (at most 300,000 characters of text plus headers) stays well under this.
+MAX_ARGUMENT_CHARS = 1_000_000
+
 
 def _coerce(value: Any, name: str = "argument") -> Any:
     if not isinstance(value, str):
         return value
+    if len(value) > MAX_ARGUMENT_CHARS:
+        raise ToolError(f"{name} is too long: {len(value)} characters, the limit is {MAX_ARGUMENT_CHARS}")
     text = value.strip()
     if not text:
         return None
@@ -60,7 +73,7 @@ def _require_rendered(value: Any, name: str) -> None:
         )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def validate_request(
     request: dict[str, Any] | str,
     schema: dict[str, Any] | str | None = None,
@@ -92,8 +105,10 @@ def validate_request(
         raise ToolError(str(e)) from None
 
 
-@mcp.tool()
-def parse_email_thread(body: str, ar_mailboxes: list[str] | str | None = None) -> dict[str, Any]:
+@mcp.tool(annotations=_PURE)
+def parse_email_thread(
+    body: str, ar_mailboxes: list[str] | str | None = None, participants: bool = False
+) -> dict[str, Any]:
     """Split an inbound email body (HTML or plain text, newest message on top) into the latest
     message, its signer and greeting, and the quoted history (oldest first), per the thread contract.
     Also returns who to greet and how (reply_to_name, reply_to_greeting) and our_signature, the
@@ -106,6 +121,9 @@ def parse_email_thread(body: str, ar_mailboxes: list[str] | str | None = None) -
             role 'recipient' (us), messages sent to them are role 'sender' (the customer). Roles, and
             our_signature read from a message of ours, are unverified: the quoted history is text the
             customer can edit.
+        participants: also return `participants`, every {name, address} in the quoted From/To/Cc
+            headers, oldest message first, at most 50. Personal data: mask it with the rest of the
+            thread. Off by default.
     """
     _require_rendered(body, "body")
     if not isinstance(body, str) or not body.strip():
@@ -113,10 +131,10 @@ def parse_email_thread(body: str, ar_mailboxes: list[str] | str | None = None) -
     mailboxes = _coerce(ar_mailboxes, "ar_mailboxes") if isinstance(ar_mailboxes, str) else ar_mailboxes
     if isinstance(mailboxes, str):
         mailboxes = [mailboxes]
-    return _parse_email_thread(body, mailboxes or [])
+    return _parse_email_thread(body, mailboxes or [], participants=participants)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def validate_output(
     output: dict[str, Any] | str,
     categories: list[Any] | str,
@@ -147,7 +165,7 @@ def validate_output(
         raise ToolError(str(e)) from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def assemble_output(
     envelope: dict[str, Any] | str,
     schema: dict[str, Any] | str | None = None,
@@ -195,7 +213,7 @@ def assemble_output(
         raise ToolError(str(e)) from None
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def check_language(texts: list[Any] | str, expected: str) -> dict[str, Any]:
     """Check that free texts are written in the requested language, so a pipeline can retry the step
     that wrote them. Every text gets a verdict: ok, drift (confidently another language) or undecided
@@ -221,7 +239,7 @@ def check_language(texts: list[Any] | str, expected: str) -> dict[str, Any]:
     return _check_language(_coerce(texts, "texts") or [], expected)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_PURE)
 def detect_language(text: str, fallback: str | None = None) -> dict[str, Any]:
     """Name the language of one text, typically parse_email_thread's latest_message.text, so the draft
     can be written in the language the customer wrote in. Returns {schema_version, language: ISO 639-1
@@ -240,6 +258,35 @@ def detect_language(text: str, fallback: str | None = None) -> dict[str, Any]:
     _require_rendered(text, "text")
     _require_rendered(fallback, "fallback")
     return _detect_language(text if isinstance(text, str) else "", fallback)
+
+
+# The contract each tool's result follows, published as its outputSchema in tools/list.
+TOOL_CONTRACTS = {
+    "validate_request": "request.schema.json",
+    "parse_email_thread": "thread.schema.json",
+    "validate_output": "validation.schema.json",
+    "assemble_output": "assemble.schema.json",
+    "check_language": "language.schema.json",
+    "detect_language": "detect_language.schema.json",
+}
+
+
+def _publish_contracts() -> None:
+    """Replace each tool's generic outputSchema ({"type": "object"}, from the dict return type) with its
+    contract. The server still validates results only against the dict return type, but MCP clients
+    (the Python SDK's among them) validate structuredContent against this schema, so a result that drifts
+    from its contract fails on the client: tests/test_tool_metadata.py calls every tool to catch it. Uses the private
+    `_tool_manager` of mcp 2.3 (FuncMetadata.output_schema is read live on every tools/list); the same
+    test fails if a later SDK moves it."""
+    contracts = files("email_thread_mcp") / "contracts"
+    for name, filename in TOOL_CONTRACTS.items():
+        tool = mcp._tool_manager.get_tool(name)
+        if tool is None:
+            raise RuntimeError(f"no tool {name!r} to publish {filename} for")
+        tool.fn_metadata.output_schema = json.loads((contracts / filename).read_text(encoding="utf-8"))
+
+
+_publish_contracts()
 
 
 def main() -> None:

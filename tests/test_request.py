@@ -140,7 +140,7 @@ def test_many_problems_are_capped_and_summarised() -> None:
 
 
 def test_the_result_matches_its_contract() -> None:
-    contract = json.loads((Path(__file__).parents[1] / "contracts" / "request.schema.json").read_text())
+    contract = json.loads((Path(__file__).parents[1] / "src" / "email_thread_mcp" / "contracts" / "request.schema.json").read_text())
     for req in (_request(), _request(language_preference=None), "{bad"):
         Draft202012Validator(contract).validate(validate_request(req, SCHEMA))
 

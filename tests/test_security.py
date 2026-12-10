@@ -3,11 +3,14 @@ exhaust CPU must not reach the LLM or stall the tool."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
+from email_thread_mcp import server
 from email_thread_mcp.server import _coerce
 from email_thread_mcp.thread import QUOTE_MARKER, parse_email_thread
 
@@ -178,7 +181,7 @@ def test_a_style_sheet_built_to_be_slow_stays_fast() -> None:
 
 
 def test_invisible_characters_are_removed() -> None:
-    body = "Pay​ now ‮evil‬ done.­\nBest,\nPeter Novak"
+    body = "Pay\u200b now \u202eevil\u202c done.\u00ad\nBest,\nPeter Novak"
     result = parse_email_thread(body)
     assert result["latest_message"]["text"] == "Pay now evil done."
     assert any(w.startswith("invisible characters removed: 4") for w in result["parse_info"]["warnings"])
@@ -231,3 +234,30 @@ def test_an_oversized_body_is_truncated_with_a_warning() -> None:
 def test_deeply_nested_arguments_are_a_tool_error(text: str) -> None:
     with pytest.raises(ToolError, match="output is"):
         _coerce(text, "output")
+
+
+def test_an_oversized_string_argument_is_refused_before_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(server.json, "loads", lambda *a, **k: calls.append(1))
+    with pytest.raises(ToolError, match=r"output is too long: 1000001 characters, the limit is 1000000"):
+        _coerce("x" * 1_000_001, "output")
+    assert calls == []
+
+
+def test_an_argument_at_the_limit_is_parsed() -> None:
+    assert _coerce('"' + "x" * 999_998 + '"', "output") == "x" * 999_998
+
+
+def test_an_oversized_dict_is_not_checked_here() -> None:
+    big = {"k": "x" * 2_000_000}
+    assert _coerce(big, "output") is big
+
+
+def test_over_mcp_json_text_is_parsed_by_the_sdk_and_a_repr_is_refused() -> None:
+    # The SDK json-parses a string argument whose type is not plain str before the tool runs, so the
+    # length limit applies to the Python-literal path (ast.literal_eval), the costly one.
+    big = "x" * 1_100_000
+    accepted = asyncio.run(server.mcp.call_tool("assemble_output", {"envelope": json.dumps({"pad": big})}))
+    assert not accepted.is_error
+    with pytest.raises(ToolError, match="envelope is too long"):
+        asyncio.run(server.mcp.call_tool("assemble_output", {"envelope": repr({"pad": big, "t": True})}))

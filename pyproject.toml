@@ -1,6 +1,6 @@
 [project]
 name = "email-thread-mcp"
-version = "0.10.2"
+version = "0.11.0"
 description = "MCP server for the AR email agent: parses an inbound email thread into the thread contract, and checks the agent's output envelope, optionally against a JSON Schema."
 readme = "README.md"
 license = "MIT"
@@ -24,7 +24,7 @@ Changelog = "https://github.com/OraCool/email-thread-mcp/releases"
 email-thread-mcp = "email_thread_mcp.server:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.11"]
 
 [build-system]
 requires = ["hatchling"]
@@ -36,6 +36,14 @@ packages = ["src/email_thread_mcp"]
 # tests/fixtures (local only, gitignored) holds real customer emails: keep them out of any build.
 [tool.hatch.build.targets.sdist]
 only-include = ["src/email_thread_mcp", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 130
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "PLE"]
+ignore = ["E741"]  # `l` for a line is this codebase's convention
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -120,6 +120,7 @@ def test_no_draft_is_still_an_error_otherwise(actions) -> None:
 
 
 def test_a_half_empty_draft_is_an_error_even_with_no_ar_action() -> None:
-    env = _no_draft(["No AR Action"]); env["draft_response"]["draft_subject"] = "Re: x"
+    env = _no_draft(["No AR Action"])
+    env["draft_response"]["draft_subject"] = "Re: x"
     out = assemble_output(env, allowed_categories=CATEGORIES)
     assert [i["path"] for i in out["validation"]["issues"] if i["check"] == "draft_missing"] == ["$.draft_response.draft_body"]
